@@ -33,13 +33,14 @@ enum ImagePaste {
         return nil
     }
 
-    /// The first file URL on the pasteboard that names an image on disk.
+    /// The first file URL on the pasteboard that names an image or a
+    /// video on disk.
     static func imageFileURL(on pasteboard: NSPasteboard) -> URL? {
         let urls = pasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL] ?? []
-        return urls.first { isImageFile($0) }
+        return urls.first { isImageFile($0) || (VideoFile.isVideo($0) && FileManager.default.fileExists(atPath: $0.path)) }
     }
 
     static func isImageFile(_ url: URL) -> Bool {
@@ -54,6 +55,22 @@ enum ImagePaste {
     }
 
     // MARK: - Destination
+
+    /// A video copied in past this size asks first: notes folders are often
+    /// in git, and a copy doubles the space it takes.
+    static let largeVideoBytes = 50_000_000
+
+    /// The destination for a file already in the document's folder or
+    /// below it, relative and percent-encoded; nil for a file elsewhere.
+    /// A video there is linked where it is rather than copied.
+    static func destinationInPlace(for file: URL, beside documentURL: URL) -> String? {
+        let base = documentURL.deletingLastPathComponent().standardizedFileURL.path
+        let path = file.standardizedFileURL.path
+        guard path.hasPrefix(base + "/") else { return nil }
+        return path.dropFirst(base.count + 1).split(separator: "/").map { segment in
+            String(segment).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(segment)
+        }.joined(separator: "/")
+    }
 
     /// A paste directory is a path relative to the document, inside its
     /// folder: no leading slash, no `..` segment, no `~`. Anything else is

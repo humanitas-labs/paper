@@ -14,6 +14,8 @@ final class PaperTextView: NSTextView {
     }
     var imageWash: (url: URL, alpha: CGFloat)?
     var imageWashTimer: Timer?
+    /// The video playing in its band, if any; see `VideoEmbed.swift`.
+    var inlineVideo: InlineVideo?
 
     var documentURL: URL? {
         didSet {
@@ -427,6 +429,7 @@ final class PaperTextView: NSTextView {
         contentLayoutObservation = nil
         observeTitleBar()
         if window == nil {
+            stopInlineVideo()
             for watcher in imageWatchers.values { watcher.cancel() }
             imageWatchers = [:]
             ImageStore.shared.removeDemand(for: ObjectIdentifier(self))
@@ -617,6 +620,7 @@ final class PaperTextView: NSTextView {
         super.drawBackground(in: rect)
         drawCodeBlockBands(in: rect)
         syncCodeCopyButtons()
+        syncInlineVideo()
         drawQuoteRules(in: rect)
         drawThematicBreaks(in: rect)
         drawTables(in: rect)
@@ -738,6 +742,8 @@ final class PaperTextView: NSTextView {
                 respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high]
             )
             NSGraphicsContext.restoreGraphicsState()
+            // A video's frame carries a play mark, until it plays in place.
+            if VideoFile.isVideo(band.url), inlineVideo?.url != band.url { drawPlayMark(in: placed, url: band.url) }
         }
     }
 
@@ -1223,11 +1229,18 @@ final class PaperTextView: NSTextView {
     private func insertImage(_ source: ImagePaste.Source, beside documentURL: URL, at range: NSRange) {
         let directory = imagePasteDirectory ?? ConfigurationStore.shared.current.imagePasteDirectory
         let destination: String
-        do {
-            destination = try ImagePaste.write(source, beside: documentURL, directory: directory)
-        } catch {
-            presentError(error)
-            return
+        if case .file(let file) = source, VideoFile.isVideo(file),
+           let inPlace = ImagePaste.destinationInPlace(for: file, beside: documentURL) {
+            // A video already beside the note, or below it, is linked as it is.
+            destination = inPlace
+        } else {
+            if case .file(let file) = source, VideoFile.isVideo(file), !confirmCopying(file) { return }
+            do {
+                destination = try ImagePaste.write(source, beside: documentURL, directory: directory)
+            } catch {
+                presentError(error)
+                return
+            }
         }
         let edit = ImagePaste.insertion(of: destination, replacing: range, in: string as NSString)
         // Its own undo step: ⌘Z takes the line back out. The file stays,
@@ -1238,6 +1251,19 @@ final class PaperTextView: NSTextView {
         didChangeText()
         setSelectedRange(edit.selection)
         breakUndoCoalescing()
+    }
+
+    /// A large video from elsewhere is copied beside the note only once
+    /// the writer agrees.
+    private func confirmCopying(_ file: URL) -> Bool {
+        let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard bytes > ImagePaste.largeVideoBytes else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Copy this video beside the note?"
+        alert.informativeText = "\(file.lastPathComponent) is \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)). The note links to the copy, so it travels with the note."
+        alert.addButton(withTitle: "Copy")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     // MARK: - Inline formatting (Format menu, ⌘B ⌘I ⌘U ⌘E)
@@ -1294,6 +1320,8 @@ final class PaperTextView: NSTextView {
         if unmodified, clickImage(with: event) { return }
         if unmodified, event.clickCount == 1, toggleTaskBox(at: convert(event.locationInWindow, from: nil)) { return }
         selectedImage = nil
+        // Clicking away from a playing video pauses it.
+        pauseInlineVideo()
         let plainClick = event.clickCount == 1 && unmodified
         super.mouseDown(with: event)
         if plainClick, let destination, selectedRange().length == 0,
