@@ -62,6 +62,10 @@ struct PrintStyle: Equatable, Sendable {
         /// `page.size`: the sheet, in points. Nil is the paper chosen with
         /// `--paper` or the save panel; a size here wins over both.
         var pageSize: NSSize?
+        /// `print.wear`, 0 to 1: how worn an exported PDF's pages are made
+        /// to look (see `PrintWear`). 0 leaves the page as set. A worn PDF's
+        /// pages are pictures; a page printed with ⌘P is never worn.
+        var wear: Double = 0
 
         /// Named sheets `page.size` takes, in points: the two papers and
         /// common book trims.
@@ -124,6 +128,8 @@ struct PrintStyle: Equatable, Sendable {
                     page.pageNumbers = flag(value) ?? page.pageNumbers
                 case "page.size":
                     page.pageSize = pageSize(value) ?? page.pageSize
+                case "print.wear":
+                    page.wear = number(value, in: PrintWear.strengthRange) ?? page.wear
                 default:
                     break
                 }
@@ -176,7 +182,11 @@ struct PrintStyle: Equatable, Sendable {
     page.numbers = on
     """)
 
-    static let builtIn: [PrintStyle] = [.paper, .book]
+    /// `book`, lightly worn: the page as an old letterpress book prints
+    /// it, the ink a little spread and uneven.
+    static let bookWorn = PrintStyle(name: "book-worn", text: book.text + "\nprint.wear = 0.5")
+
+    static let builtIn: [PrintStyle] = [.paper, .book, .bookWorn]
 }
 
 // MARK: - The page pass
@@ -187,6 +197,7 @@ extension PrintStyle.Page {
     var isEditorPage: Bool {
         var text = self
         text.pageSize = nil
+        text.wear = 0
         return text == PrintStyle.Page()
     }
 

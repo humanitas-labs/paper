@@ -58,7 +58,7 @@ Export as PDF (⇧⌘E) and Print (⌘P) make the same pages: the document as it
 
 ### Styles
 
-A style sets the look of the page. `paper`, the default, is the page as it reads on screen. `book` sets it like a printed book: a 5 × 8 in page in Times New Roman, justified and hyphenated text, paragraphs marked by a first-line indent instead of a blank line (none after a heading, a list, or any other block), headings centered in spaced capitals, black on white, and the page number centered at the foot of every page. `print.style` in the config file picks the style Export and Print use; the save panel's Style menu and `paper export --style` pick one for a single export. The editor never changes.
+A style sets the look of the page. `paper`, the default, is the page as it reads on screen. `book` sets it like a printed book: a 5 × 8 in page in Times New Roman, justified and hyphenated text, paragraphs marked by a first-line indent instead of a blank line (none after a heading, a list, or any other block), headings centered in spaced capitals, black on white, and the page number centered at the foot of every page. `book-worn` is `book` printed long ago: the ink a little spread and uneven, with specks and a faint grain in the paper. `print.style` in the config file picks the style Export and Print use; the save panel's Style menu and `paper export --style` pick one for a single export. The editor never changes.
 
 A style is a plain file of `key = value` lines, and you can write your own: put it in `~/.config/paper/styles/` under the name you will call it by, and it appears in the Style menu and answers to `--style`. A file named `book` or `paper` replaces that built-in. A style can set any key from the config file, applied for the export only (`font.family`, `print.font.size`, `print.margin`, `line.height`, `heading.weight`, `color.ink`, and the rest), and these page keys:
 
@@ -71,6 +71,7 @@ A style is a plain file of `key = value` lines, and you can write your own: put 
 | `heading.case` | `as-typed` or `upper` | `as-typed` |
 | `heading.tracking` | space between a heading's letters, in ems | `0` |
 | `page.numbers` | `on` or `off` | `off` |
+| `print.wear` | `0` to `1`: how worn the exported page looks; `0.5` is `book-worn` | `0` |
 | `page.size` | `letter`, `a4`, `a5`, `trade` (6 × 9 in), `digest` (5.5 × 8.5 in), `pocket` (4.25 × 6.875 in), or `W x H` in inches, or with `mm` or `pt` after it (`5 x 8`, `148 x 210 mm`); it wins over `--paper` and the Paper Size menu | the chosen paper |
 
 The built-in `book` is this file:
@@ -98,9 +99,11 @@ heading.tracking = 0.12
 page.numbers = on
 ```
 
+A worn page is a picture of the page. A PDF exported with `print.wear` above 0 has no text to select or search and no links that click, is gray whatever its colors were, and is much larger: about half a megabyte a book page. Use `book` for a file to read on screen or to send as text, and `book-worn` for one to look at or print. Wear is for exported PDFs only; a page printed with ⌘P is never worn.
+
 To start a new page, put `<!-- pagebreak -->` alone on a line. Whatever follows opens the next page. It is an HTML comment, so GitHub and other Markdown readers show nothing; in Paper it stays in view in the muted ink, like any comment, and is left off the printed page.
 
-From the terminal, `paper export notes.md` writes `notes.pdf` beside the file and prints its path. `-o out.pdf` names another place, `--paper letter` or `--paper a4` picks the page (without it the system's paper is used), and `--style book` picks the style (without it, `print.style`). A style name nothing answers to is a usage error that lists the styles there are. No window opens and Paper does not need to be running, so an agent can make the PDF for you. It exports the file as saved on disk, not unsaved edits in an open window. The command exits 0 on success, 1 when the export failed, and 2 when the arguments were wrong.
+From the terminal, `paper export notes.md` writes `notes.pdf` beside the file and prints its path. `-o out.pdf` names another place, `--paper letter` or `--paper a4` picks the page (without it the system's paper is used), and `--style book` picks the style (without it, `print.style`). `paper export --styles` lists every style, where each comes from, and the folder a new one goes in. A style name nothing answers to is a usage error that lists the styles there are. No window opens and Paper does not need to be running, so an agent can make the PDF for you. It exports the file as saved on disk, not unsaved edits in an open window. The command exits 0 on success, 1 when the export failed, and 2 when the arguments were wrong.
 
 ## Menu bar and pins
 

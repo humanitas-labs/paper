@@ -85,6 +85,11 @@ enum PDFExporter {
             guard operation.run(), FileManager.default.fileExists(atPath: staging.path) else {
                 throw Failure.write(destination)
             }
+            // A style that wears the page: the finished PDF's pages are
+            // redrawn worn, before the file is moved into place.
+            if style.page.wear > 0, !PrintWear.apply(to: staging, strength: style.page.wear) {
+                throw Failure.write(destination)
+            }
         }
         do {
             if FileManager.default.fileExists(atPath: destination.path) {
