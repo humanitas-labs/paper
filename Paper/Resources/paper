@@ -7,6 +7,7 @@
 #   paper folder/        open a folder as a library of its notes
 #   paper export file.md write file.pdf beside it, as Export as PDF does
 #                        [-o out.pdf] [--paper letter|a4] [--style book]
+#   paper export --styles  list the styles --style answers to
 #   paper --help         this text
 #   paper --version      the version of the app the command belongs to
 #   paper --set-default  make Paper the app that opens Markdown files
@@ -20,15 +21,16 @@ usage() {
   cat <<'EOF'
 usage: paper [file|folder ...]
        paper export <file> [-o <out.pdf>] [--paper letter|a4] [--style <name>]
+       paper export --styles
        paper --help | --version | --set-default
 
 Opens files in Paper, creating any that do not exist yet; a folder
 opens as a library of its notes and folders. With no arguments, opens
 the app. export writes the file as a PDF, beside it
 unless -o names another place, and prints the PDF's path; no window
-opens. --style picks the page's look: paper (as on screen), book, or a
-file in ~/.config/paper/styles/; print.style in the config sets the
-default. --set-default makes Paper the app that opens Markdown files.
+opens. --style picks the page's look: paper (as on screen), book,
+book-worn, or a file in ~/.config/paper/styles/; print.style in the
+config sets the default, and export --styles lists them all. --set-default makes Paper the app that opens Markdown files.
 A file named export opens as ./export.
 EOF
 }

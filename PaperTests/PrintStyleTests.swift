@@ -51,6 +51,58 @@ struct PrintStyleTests {
     }
 
     @Test
+    func wearIsAPageKeyAndBookWornIsBuiltIn() {
+        typealias Page = PrintStyle.Page
+        #expect(Page.parse("").wear == 0)
+        #expect(Page.parse("print.wear = 0.5").wear == 0.5)
+        #expect(Page.parse("print.wear = 7").wear == 1)
+        #expect(Page.parse("print.wear = lots").wear == 0)
+        #expect(Page.parse("print.wear = 0.5").isEditorPage, "wear alone leaves the styler's page")
+        #expect(PrintStyle.book.page.wear == 0)
+        #expect(PrintStyle.bookWorn.page.wear == 0.5)
+        var worn = PrintStyle.bookWorn.page
+        worn.wear = 0
+        #expect(worn == PrintStyle.book.page, "book-worn is book, worn")
+        #expect(PrintStyle.builtIn.map(\.name) == ["paper", "book", "book-worn"])
+    }
+
+    /// A worn export keeps its pages and its sheet; the pages are
+    /// pictures, with no text left in them, and the same every time.
+    @Test
+    func aWornExportIsTheSamePagesAsPictures() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let text = "# Fog\n\n" + Array(repeating: "The fog tiptoes into the streets and slowly devours the city.", count: 60).joined(separator: "\n\n")
+        let clean = folder.appendingPathComponent("clean.pdf")
+        let worn = folder.appendingPathComponent("worn.pdf")
+        let again = folder.appendingPathComponent("again.pdf")
+        try PDFExporter.export(text: text, documentURL: nil, to: clean, style: .book)
+        try PDFExporter.export(text: text, documentURL: nil, to: worn, style: .bookWorn)
+        try PDFExporter.export(text: text, documentURL: nil, to: again, style: .bookWorn)
+        let cleanPDF = try #require(PDFDocument(url: clean))
+        let wornPDF = try #require(PDFDocument(url: worn))
+        #expect(cleanPDF.pageCount > 1)
+        #expect(wornPDF.pageCount == cleanPDF.pageCount)
+        let box = try #require(wornPDF.page(at: 0)).bounds(for: .mediaBox)
+        #expect(abs(box.width - 360) < 0.5 && abs(box.height - 576) < 0.5)
+        #expect(cleanPDF.string?.contains("fog tiptoes") == true)
+        #expect((wornPDF.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        let size = { (url: URL) in (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+        #expect(size(worn) > size(clean))
+        #expect(size(worn) == size(again), "the same note wears the same way")
+    }
+
+    @Test
+    func wearLeavesAFileItCannotReadAlone() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("not.pdf")
+        try Data("not a pdf".utf8).write(to: file)
+        #expect(!PrintWear.apply(to: file, strength: 0.5))
+        #expect(try Data(contentsOf: file) == Data("not a pdf".utf8))
+    }
+
+    @Test
     func aStyleSizesTheSheet() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -133,10 +185,16 @@ struct PrintStyleTests {
         let store = ConfigurationStore(fileURL: configURL)
         defer { ConfigurationStore.forgetActivePreset(for: configURL) }
         store.reload()
-        #expect(store.printStyles().map(\.name) == ["paper", "book", "memo"])
+        #expect(store.printStyles().map(\.name) == ["paper", "book", "book-worn", "memo"])
         #expect(store.printStyle(named: "BOOK")?.page.pageNumbers == false, "the file replaced the built-in book")
         #expect(store.printStyle(named: "nope") == nil)
         #expect(store.defaultPrintStyle.name == "memo")
+        let listing = ExportCommand.styleListing(in: store).components(separatedBy: "\n")
+        #expect(listing[0] == "paper      built-in")
+        #expect(listing[1] == "book       \(styles.appendingPathComponent("book").path) (replaces the built-in)")
+        #expect(listing[2] == "book-worn  built-in")
+        #expect(listing[3] == "memo       \(styles.appendingPathComponent("memo").path)  (default)")
+        #expect(listing.last?.contains(styles.path) == true)
 
         try "print.style = gone".write(to: configURL, atomically: true, encoding: .utf8)
         store.reload()

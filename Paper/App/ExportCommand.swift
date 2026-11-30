@@ -23,7 +23,10 @@ enum ExportCommand {
         let message: String
     }
 
-    static let usage = "usage: paper export <file> [-o <out.pdf>] [--paper letter|a4] [--style <name>]"
+    static let usage = "usage: paper export <file> [-o <out.pdf>] [--paper letter|a4] [--style <name>]\n       paper export --styles"
+
+    /// The flags that list the styles and export nothing.
+    static let listFlags: Set<String> = ["--styles", "--list-styles"]
 
     /// Whether the process was started with the flag, from the launcher.
     static var requestedOnCommandLine: Bool {
@@ -94,6 +97,31 @@ enum ExportCommand {
         return Request(source: sourceURL, destination: destination, paper: paper, style: style)
     }
 
+    /// The styles `--style` answers to, one to a line: each name, then
+    /// where it comes from, a built-in or a file; then the folder a new
+    /// one goes in, and which is the default.
+    @MainActor
+    static func styleListing(in store: ConfigurationStore = .shared) -> String {
+        let folder = store.stylesDirectoryURL
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }
+        let fileNamed = Dictionary(files.map { (PrintStyle.canonicalName($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let builtIn = Set(PrintStyle.builtIn.map(\.name))
+        let chosen = store.defaultPrintStyle.name
+        let styles = store.printStyles()
+        let width = styles.map(\.name.count).max() ?? 0
+        var lines = styles.map { style -> String in
+            var source = "built-in"
+            if let file = fileNamed[style.name] {
+                source = folder.appendingPathComponent(file).path + (builtIn.contains(style.name) ? " (replaces the built-in)" : "")
+            }
+            let name = style.name.padding(toLength: width, withPad: " ", startingAt: 0)
+            return "\(name)  \(source)\(style.name == chosen ? "  (default)" : "")"
+        }
+        lines.append("")
+        lines.append("A new style is a file of key = value lines in \(folder.path)/, named as --style will call it.")
+        return lines.joined(separator: "\n")
+    }
+
     /// Loads the config file once, for the page's type, margins, theme,
     /// and styles; it is neither created nor watched, which is the first
     /// launch's work.
@@ -137,6 +165,11 @@ enum ExportCommand {
     static func runFromCommandLine() -> Never {
         let arguments = Array(CommandLine.arguments.dropFirst().drop(while: { $0 != flag }).dropFirst())
         let directory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        if arguments.contains(where: listFlags.contains) {
+            loadConfiguration()
+            print(styleListing())
+            exit(0)
+        }
         let request: Request
         do {
             request = try parse(arguments, relativeTo: directory)
