@@ -13,6 +13,7 @@ Spelling is checked as you type, and grammar can be (`spelling`, `grammar`); cod
 | Keys | Action |
 | --- | --- |
 | ⌘B / ⌘I / ⌘U / ⌘⇧X / ⌘E | toggle `**bold**`, `*italic*`, `<u>underline</u>`, `~~strikethrough~~`, `` `code` `` around the selection or word |
+| ⇧⌘H | highlight the selection or word: opens the color picker over it |
 | ⌘K | add a link, destination from the clipboard when it holds a URL |
 | ⌘F / ⌘G / ⇧⌘G | find; next and previous match. Return and ⇧Return step from the field, Esc closes |
 | click / ⌘-click | open a link |
@@ -25,6 +26,12 @@ Spelling is checked as you type, and grammar can be (`spelling`, `grammar`); cod
 | ⌥Tab | show or hide the outline of headings beside the page, in the front window |
 | ⌥⌘C | copy the file's path as plain text |
 | ⌘, | settings |
+
+## Highlights
+
+⇧⌘H, or Highlight in the text's right-click menu, opens the color picker over the selection or the word under the caret: eight colors in a ring, and a struck-through center that removes the highlight. The text takes each color as the pointer passes over it; a click keeps it, and Esc or a click elsewhere leaves the text as it was. Keys 1 to 8 pick a color, clockwise from red at the top, 0 removes the highlight, and Return takes the color under the pointer, or the one you picked last. With the caret inside a highlight, the picker acts on the whole of it.
+
+In the file a highlight is HTML's `<mark>`: `<mark>text</mark>` for yellow, and `<mark class="green">text</mark>` for the others (`orange`, `red`, `pink`, `purple`, `blue`, `teal`, `green`), so the color is a word an agent or another reader can see. Paper also shows `==text==`, as Obsidian, Typora and Bear write it, in yellow. A highlight stays on one line and may hold bold, italic and code. Highlights export and print.
 
 ## The window
 

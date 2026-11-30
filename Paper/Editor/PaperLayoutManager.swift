@@ -610,6 +610,7 @@ final class PaperLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
             let font = Appearance.codeFont()
             return (font.ascender - font.descender + 4, Appearance.codeChipCornerRadius)
         }
+        if chip == nil, drawHighlightBand(forCharacterRange: charRange, color: color) { return }
         guard let chip else {
             let rects = rectsOnText(Array(UnsafeBufferPointer(start: rectArray, count: rectCount)), forCharacterRange: charRange, origin: backgroundDrawOrigin)
             guard !rects.isEmpty else { return }
@@ -634,6 +635,29 @@ final class PaperLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 yRadius: chip.radius
             ).fill()
         }
+    }
+
+    /// A highlight's tint is drawn as a marker stroke: a rounded band on
+    /// each line, as tall as the text's own glyphs, not the full line
+    /// height. False when `color` is not a highlight's.
+    private func drawHighlightBand(forCharacterRange charRange: NSRange, color: NSColor) -> Bool {
+        guard HighlightColor.isTint(color), let storage = textStorage, charRange.location < storage.length else { return false }
+        let set = storage.attribute(.font, at: charRange.location, effectiveRange: nil) as? NSFont
+        let height: CGFloat = set.map { $0.ascender - $0.descender + 2 } ?? MainActor.assumeIsolated {
+            let body = Appearance.bodyFont()
+            return body.ascender - body.descender + 2
+        }
+        let origin = backgroundDrawOrigin
+        color.setFill()
+        for rect in codeChipRects(forCharacterRange: charRange) {
+            let placed = rect.offsetBy(dx: origin.x, dy: origin.y)
+            let band = min(height, placed.height)
+            NSBezierPath(
+                roundedRect: NSRect(x: placed.minX - 1.5, y: placed.maxY - band, width: placed.width + 3, height: band),
+                xRadius: 3, yRadius: 3
+            ).fill()
+        }
+        return true
     }
 
     // MARK: - Margin decorations
