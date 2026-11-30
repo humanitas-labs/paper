@@ -39,6 +39,8 @@ struct PaperApp: App {
                     .keyboardShortcut("x", modifiers: [.command, .shift])
                 Button("Code") { NSApp.sendAction(#selector(PaperTextView.toggleCode(_:)), to: nil, from: nil) }
                     .keyboardShortcut("e", modifiers: .command)
+                Button("Highlight") { NSApp.sendAction(#selector(PaperTextView.highlightText(_:)), to: nil, from: nil) }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
                 Divider()
                 Button("Add Link") { NSApp.sendAction(#selector(PaperTextView.insertLink(_:)), to: nil, from: nil) }
                     .keyboardShortcut("k", modifiers: .command)

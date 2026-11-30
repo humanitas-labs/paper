@@ -309,6 +309,7 @@ final class MarkdownSyntaxStyler {
         )
         applyUnderline(to: storage, source: source, range: range)
         applyStrikethrough(to: storage, source: source, range: range)
+        applyHighlights(to: storage, source: source, range: range)
         applyLinks(to: storage, source: source, range: range)
         applyArrows(to: storage, source: source, range: range)
         let imageURLs = applyBlockImages(
@@ -1073,6 +1074,22 @@ final class MarkdownSyntaxStyler {
         }
     }
 
+    /// `<mark>text</mark>` and `==text==`: a tint of the highlight's color
+    /// sits behind the text, which keeps its ink; the markers are dimmed
+    /// and, off the active paragraph, concealed. The layout manager knows
+    /// the tint and draws it as a rounded band.
+    private func applyHighlights(
+        to storage: NSTextStorage,
+        source: String,
+        range: NSRange
+    ) {
+        for span in Highlight.spans(in: source, range: range) {
+            guard !Self.isCode(at: span.range.location, in: storage), !Self.isCode(at: span.content.location, in: storage) else { continue }
+            storage.addAttribute(.backgroundColor, value: span.color.tint, range: span.content)
+            dimDelimiters(around: span.content, in: span.range, storage: storage)
+        }
+    }
+
     private func applyLinks(
         to storage: NSTextStorage,
         source: String,
@@ -1203,6 +1220,7 @@ final class MarkdownSyntaxStyler {
             for key in carried {
                 if let value = attributes[key] { kept[key] = value }
             }
+            if let tint = attributes[.backgroundColor] as? NSColor, HighlightColor.isTint(tint) { kept[.backgroundColor] = tint }
             if header, let font = kept[.font] as? NSFont, font != codeFont {
                 let traits = font.fontDescriptor.symbolicTraits
                 if !traits.contains(.bold) {
