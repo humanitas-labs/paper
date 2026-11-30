@@ -365,6 +365,8 @@ final class ImageStore {
     /// The upright pixel size from the header alone. EXIF orientations 5–8
     /// rotate a quarter turn, so their width and height swap.
     nonisolated private static func readDimensions(_ url: URL) -> NSSize? {
+        // A video stands as a picture of its own size (`VideoEmbed.swift`).
+        if VideoFile.isVideo(url) { return VideoFile.size(url) }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
@@ -378,6 +380,12 @@ final class ImageStore {
     /// Decodes the file at `url`, downsampled to `maximumPixelEdge`. Runs
     /// off the main actor; the store's default `decode`.
     nonisolated static func load(_ url: URL) -> Decoded? {
+        if VideoFile.isVideo(url) {
+            guard let natural = VideoFile.size(url),
+                  let frame = VideoFile.poster(url, maximumPixelEdge: maximumPixelEdge)
+            else { return nil }
+            return Decoded(cgImage: frame, naturalSize: natural)
+        }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let natural = readDimensions(url)
         else { return nil }

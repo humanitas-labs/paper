@@ -68,6 +68,17 @@ extension PaperTextView: @preconcurrency QLPreviewPanelDataSource, @preconcurren
         while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
             guard next.type == .leftMouseUp else { continue }
             guard imageURL(at: next) == image else { break }
+            // A video plays where it is on a click; a double-click opens
+            // it in Quick Look, as an image.
+            if VideoFile.isVideo(image) {
+                if event.clickCount == 2 {
+                    stopInlineVideo()
+                    preview(image)
+                } else {
+                    playInline(image)
+                }
+                break
+            }
             selectedImage = image
             if event.clickCount == 2 { preview(image) }
             break
