@@ -49,7 +49,7 @@ struct LibraryTabBar: View {
                     // A card held over a tab rings it; let go, it moves
                     // into the tab's folder.
                     .overlay {
-                        if dropTab == tab.id || outsideDropTab == tab.id { Capsule().strokeBorder(LibrarySelectionRing.color, lineWidth: 1.5) }
+                        if dropTab == tab.id || outsideDropTab == tab.id { Capsule().strokeBorder(LibrarySelectionRing.drop, lineWidth: 1.5) }
                     }
                     .contentShape(Capsule())
                 }

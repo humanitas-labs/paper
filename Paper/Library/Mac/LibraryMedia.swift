@@ -11,10 +11,10 @@ import UniformTypeIdentifiers
 /// iPhone's listing, which the Mac shares, holds only notes; the Mac adds
 /// a folder's pictures and videos to it here, as cards among the notes.
 enum LibraryKind: String, CaseIterable, Sendable {
-    case note, image, video, audio
+    case note, image, video, audio, pdf
 
     /// The kind of file at `url`, by its type as the system knows it; nil
-    /// for anything the library does not show (PDFs, archives).
+    /// for anything the library does not show (archives, other documents).
     /// Asked for every card on every draw, so each extension's answer is
     /// kept: the system's type lookup is too slow to repeat mid-scroll.
     static func of(_ url: URL) -> LibraryKind? {
@@ -32,18 +32,24 @@ enum LibraryKind: String, CaseIterable, Sendable {
         if type.conforms(to: .movie) { return .video }
         if type.conforms(to: .image) { return .image }
         if type.conforms(to: .audio) { return .audio }
+        if type.conforms(to: .pdf) { return .pdf }
         return nil
     }
 
     /// Each extension's kind once looked up; nil kinds are kept too.
     private static let known = OSAllocatedUnfairLock<[String: LibraryKind?]>(initialState: [:])
 
+    /// A picture, a video or a sound: a square tile in the close grid.
     static func isMedia(_ url: URL) -> Bool {
         switch of(url) {
         case .image, .video, .audio: true
         default: false
         }
     }
+
+    /// A file the library shows and its own app opens: the media, and a
+    /// PDF, which is a page card among the notes.
+    static func isOutside(_ url: URL) -> Bool { of(url) == .pdf || isMedia(url) }
 }
 
 extension FolderListing {
@@ -59,7 +65,7 @@ extension FolderListing {
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: keys, options: includingHidden ? [] : [.skipsHiddenFiles]
         )) ?? []
-        for entry in entries where LibraryKind.isMedia(entry) {
+        for entry in entries where LibraryKind.isOutside(entry) {
             let values = try? entry.resourceValues(forKeys: Set(keys))
             guard values?.isDirectory != true else { continue }
             listing.notes.append(Note(
@@ -79,7 +85,7 @@ extension FolderListing {
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [], options: includingHidden ? [] : [.skipsHiddenFiles]
         )) ?? []
-        return entries.filter(LibraryKind.isMedia).count
+        return entries.filter(LibraryKind.isOutside).count
     }
 }
 
@@ -135,7 +141,8 @@ enum MediaPicture {
     private static var prefetching: Task<Void, Never>?
 
     static func key(for url: URL, modified: Date, fills: Bool = MediaPicture.fills) -> Key {
-        Key(url: url.standardizedFileURL, modified: modified, fills: fills)
+        // A PDF's page is always whole: a page cropped loses its title.
+        Key(url: url.standardizedFileURL, modified: modified, fills: LibraryKind.of(url) == .pdf ? false : fills)
     }
 
     static func cached(_ key: Key) -> Entry? { cache[key] }
@@ -161,7 +168,7 @@ enum MediaPicture {
     /// disk made, four at a time from the top, so the next scroll and the
     /// next visit draw from disk.
     static func prefetch(_ items: [FolderListing.Note]) {
-        let keys = items.filter { LibraryKind.isMedia($0.url) }.map { key(for: $0.url, modified: $0.modified) }
+        let keys = items.filter { LibraryKind.isOutside($0.url) }.map { key(for: $0.url, modified: $0.modified) }
         let wanted = keys.enumerated().filter { index, key in
             !failed(key) && (tinies[key] == nil || (index < warmed && cache[key] == nil))
         }
@@ -241,14 +248,22 @@ enum MediaPicture {
             failures[key] = Date()
             return nil
         }
-        let duration = LibraryKind.of(key.url) == .video ? await length(of: key.url) : nil
+        let kind = LibraryKind.of(key.url)
+        // A PDF's card says how long it is, where a video's says its length.
+        let duration: String? = switch kind {
+        case .video: await length(of: key.url)
+        case .pdf: await Task.detached { pages(of: key.url) }.value
+        default: nil
+        }
+        // A page card is wider than a tile and its text has to read.
+        let side: CGFloat = kind == .pdf ? pageSide : 360
         // Off the main thread: scaling a full-size picture, and bringing a
         // wide-gamut one to sRGB, takes tens of milliseconds each, and on
         // the main thread a folder of them stalled every scroll.
         let source = thumbnail.cgImage
         let fills = key.fills
         let made = await Task.detached(priority: .userInitiated) { () -> Made in
-            let small = card(source, fills: fills)
+            let small = card(source, fills: fills, side: side)
             let tiny = MediaTileStore.write(key, picture: small, length: duration)
             return Made(image: small, tiny: tiny)
         }.value
@@ -260,10 +275,10 @@ enum MediaPicture {
 
     /// The thumbnail at the tile's size: cropped to it, or scaled to fit
     /// inside it.
-    nonisolated static func card(_ source: CGImage, fills: Bool) -> CGImage {
+    nonisolated static func card(_ source: CGImage, fills: Bool, side: CGFloat = 360) -> CGImage {
         let width = CGFloat(source.width), height = CGFloat(source.height)
         // A tile is at most 180 pt wide: 360 pixels on a Retina screen.
-        let box = CGSize(width: 360, height: 360)
+        let box = CGSize(width: side, height: side)
         let scale = fills ? max(box.width / width, box.height / height) : min(box.width / width, box.height / height, 1)
         let drawn = CGSize(width: (width * scale).rounded(), height: (height * scale).rounded())
         let canvas = fills ? box : drawn
@@ -277,6 +292,16 @@ enum MediaPicture {
             width: drawn.width, height: drawn.height
         ))
         return context.makeImage() ?? source
+    }
+
+    /// The longer side of a PDF's page picture: a note card is at most
+    /// 210 pt wide, 420 pixels, and a portrait page that wide is 600 tall.
+    nonisolated static let pageSide: CGFloat = 600
+
+    /// `1 page`, `12 pages`; nil for a PDF that will not open.
+    nonisolated static func pages(of url: URL) -> String? {
+        guard let document = CGPDFDocument(url as CFURL), document.numberOfPages > 0 else { return nil }
+        return document.numberOfPages == 1 ? "1 page" : "\(document.numberOfPages) pages"
     }
 
     /// `1:05`, or `1:02:05` past the hour.
@@ -430,11 +455,8 @@ struct MediaCard: View {
             .overlay(alignment: .bottomLeading) {
                 if kind == .video || kind == .audio { VideoBadge(duration: duration).padding(7) }
             }
-            .overlay {
-                if selected {
-                    Rectangle().strokeBorder(LibrarySelectionRing.color, lineWidth: LibrarySelectionRing.width)
-                }
-            }
+            .overlay { LibrarySelectionRing.ring(Rectangle(), on: selected) }
+            .animation(LibrarySelectionRing.growth, value: selected)
             .contentShape(Rectangle())
             .accessibilityLabel(item.url.lastPathComponent)
     }
@@ -493,6 +515,52 @@ let shown = entry ?? MediaPicture.cached(key)
                 }
             }
         }
+    }
+}
+
+/// A PDF among the notes: a page card with its first page on it, and a
+/// small pill saying what it is and how long.
+struct LibraryPDFTile: View {
+    let item: FolderListing.Note
+    let selected: Bool
+    @State private var entry: MediaPicture.Entry?
+
+    private var key: MediaPicture.Key { MediaPicture.key(for: item.url, modified: item.modified) }
+
+    var body: some View {
+        let shown = entry ?? MediaPicture.cached(key)
+        NoteCard(note: item, selected: selected, miniature: (shown?.image ?? MediaPicture.tiny(key)).map { Image(nsImage: $0) })
+            .overlay(alignment: .bottomLeading) { PDFBadge(pages: shown?.duration).padding(8) }
+            .accessibilityLabel(item.url.lastPathComponent)
+            .task(id: key) {
+                if let cached = MediaPicture.cached(key) {
+                    entry = cached
+                    return
+                }
+                // As a tile does: a file still being copied in is asked again.
+                for wait in [0.0, 1, 3, 6] {
+                    if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                    if Task.isCancelled { return }
+                    if let made = await MediaPicture.entry(for: key) {
+                        entry = made
+                        return
+                    }
+                }
+            }
+    }
+}
+
+/// `PDF · 12 pages` on a small dark capsule, as a video's length is shown.
+struct PDFBadge: View {
+    let pages: String?
+
+    var body: some View {
+        Text(pages.map { "PDF · \($0)" } ?? "PDF")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(.black.opacity(0.55)))
     }
 }
 

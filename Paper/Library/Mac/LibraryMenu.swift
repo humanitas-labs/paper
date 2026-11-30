@@ -188,3 +188,56 @@ enum MenuPalette {
         })
     }
 }
+
+/// Renaming, as Spatial asks for a name: the page dims and one wide field
+/// in large type grows in the middle of the window, with nothing else.
+/// Return keeps the name; Esc or a click on the dimmed page leaves the old
+/// one, and the field draws back.
+struct LibraryRenameLayer: View {
+    @Binding var isOn: Bool
+    @Binding var text: String
+    let commit: () -> Void
+    @FocusState private var focused: Bool
+    private static let height: CGFloat = 64
+    private static let shape = RoundedRectangle(cornerRadius: 32, style: .continuous)
+
+    var body: some View {
+        GeometryReader { proxy in
+            // The `if` sits inside the stack, as the menu's does: straight
+            // under the reader its transitions did not run.
+            ZStack {
+                if isOn {
+                    LibraryPalette.background.opacity(0.72)
+                        .contentShape(Rectangle())
+                        .onTapGesture { close() }
+                        .transition(.opacity.animation(LibraryMenuLayer.wash))
+                    TextField("Name", text: $text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 26, weight: .regular))
+                        .foregroundStyle(MenuPalette.ink)
+                        .focused($focused)
+                        .onSubmit {
+                            commit()
+                            close()
+                        }
+                        .onExitCommand { close() }
+                        .padding(.horizontal, 30)
+                        .frame(width: min(800, max(280, proxy.size.width - 48)), height: Self.height)
+                        .background(
+                            Self.shape.fill(MenuPalette.fill)
+                                .overlay(Self.shape.strokeBorder(MenuPalette.rim, lineWidth: 1))
+                                .shadow(color: .black.opacity(MenuPalette.shadowOpacity), radius: 24, y: 12)
+                        )
+                        .onAppear { focused = true }
+                        .transition(.scale(scale: 0.3).combined(with: .opacity).animation(LibraryMenuLayer.grow))
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    private func close() {
+        withAnimation(LibraryMenuLayer.wash) { isOn = false }
+    }
+}

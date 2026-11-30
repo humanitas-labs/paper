@@ -55,6 +55,34 @@ final class LibraryContextTree {
         return seen.union(selection).union(hovered.map { [$0] } ?? [])
     }
 
+    /// How many of each kind `urls` holds; a kind with none is left out.
+    static func counts(_ urls: [URL]) -> [LibraryKind: Int] {
+        urls.reduce(into: [:]) { $0[LibraryKind.of($1) ?? .note, default: 0] += 1 }
+    }
+
+    /// `24 notes, 3 images, 5 folders`: each kind there is, then the
+    /// folders; `empty` for a folder with nothing shown.
+    static func summary(_ counts: [LibraryKind: Int], folders: Int) -> String {
+        func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+        var parts: [String] = []
+        for (kind, one, many) in [
+            (LibraryKind.note, "note", "notes"), (.pdf, "PDF", "PDFs"), (.image, "image", "images"), (.video, "video", "videos"),
+            (.audio, "audio file", "audio files"),
+        ] {
+            if let n = counts[kind], n > 0 { parts.append(count(n, one, many)) }
+        }
+        if folders > 0 { parts.append(count(folders, "folder", "folders")) }
+        return parts.isEmpty ? "empty" : parts.joined(separator: ", ")
+    }
+
+    /// What is picked, for the same line: `3 images selected` when it is
+    /// all of a kind, `4 items selected` for a mixed bag.
+    static func picked(_ counts: [LibraryKind: Int], folders: Int) -> String {
+        let kinds = counts.values.filter { $0 > 0 }.count + (folders > 0 ? 1 : 0)
+        guard kinds == 1 else { return "\(counts.values.reduce(folders, +)) items selected" }
+        return summary(counts, folders: folders) + " selected"
+    }
+
     private var counter = 0
     private var issued: [String: Ref] = [:]
     private var known: [String: String] = [:]
@@ -88,10 +116,15 @@ final class LibraryContextTree {
                 hovered: front && snapshot.hovered == note.url, attributes: attributes
             ))
         }
+        // Each kind counted for what it is: a picture is not a note.
+        let counts = Self.counts(snapshot.notes.map(\.url))
         var listAttributes: [String: ContextValue] = [
             "folders": .integer(snapshot.folders.count),
-            "notes": .integer(snapshot.notes.count),
+            "notes": .integer(counts[.note] ?? 0),
         ]
+        for (kind, key) in [(LibraryKind.pdf, "pdfs"), (.image, "images"), (.video, "videos"), (.audio, "audio")] {
+            if let count = counts[kind] { listAttributes[key] = .integer(count) }
+        }
         // Only what the user can see, with what is picked or under the
         // pointer: a folder of hundreds told in full buries the few cards
         // the user means, and the host cut the list anyway. The counts
@@ -124,19 +157,20 @@ final class LibraryContextTree {
     /// The line a host shows for a library in front: the folder, and what
     /// is picked in it, or what it holds when nothing is.
     ///
-    ///     Renaissance · 3 selected
+    ///     Renaissance · 3 images selected
+    ///     Renaissance · 4 items selected
     ///     Renaissance · Thesis.md
-    ///     Renaissance · 24 notes, 5 folders
+    ///     Renaissance · 24 notes, 3 images, 5 folders
     func display(for navigation: LibraryNavigation) -> ContextDisplay {
         let snapshot = navigation.snapshot
         let detail: String
         if snapshot.selection.count == 1, let url = snapshot.selection.first {
             detail = url.lastPathComponent
         } else if !snapshot.selection.isEmpty {
-            detail = "\(snapshot.selection.count) selected"
+            let folders = Set(snapshot.folders.map(\.url)).intersection(snapshot.selection)
+            detail = Self.picked(Self.counts(snapshot.selection.filter { !folders.contains($0) }), folders: folders.count)
         } else {
-            func count(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
-            detail = "\(count(snapshot.notes.count, "note")), \(count(snapshot.folders.count, "folder"))"
+            detail = Self.summary(Self.counts(snapshot.notes.map(\.url)), folders: snapshot.folders.count)
         }
         return ContextDisplay(title: navigation.folder.lastPathComponent, detail: detail)
     }

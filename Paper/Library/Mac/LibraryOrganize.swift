@@ -77,7 +77,7 @@ enum LibrarySort: String, CaseIterable {
 
 /// Which cards the page shows, by kind. Folders always show.
 enum LibraryFilter: String, CaseIterable {
-    case all, notes, images, videos, audio
+    case all, notes, pdfs, images, videos, audio
 
     static let storageKey = "libraryFilter"
 
@@ -87,6 +87,7 @@ enum LibraryFilter: String, CaseIterable {
         switch self {
         case .all: "All"
         case .notes: "Notes"
+        case .pdfs: "PDFs"
         case .images: "Images"
         case .videos: "Videos"
         case .audio: "Audio"
@@ -97,6 +98,7 @@ enum LibraryFilter: String, CaseIterable {
         switch self {
         case .all: true
         case .notes: LibraryKind.of(url) == .note
+        case .pdfs: LibraryKind.of(url) == .pdf
         case .images: LibraryKind.of(url) == .image
         case .videos: LibraryKind.of(url) == .video
         case .audio: LibraryKind.of(url) == .audio
@@ -107,6 +109,7 @@ enum LibraryFilter: String, CaseIterable {
         switch self {
         case .all: AnyShape(CardsGlyph())
         case .notes: AnyShape(PageGlyph())
+        case .pdfs: AnyShape(PageGlyph())
         case .images: AnyShape(PictureGlyph())
         case .videos: AnyShape(FilmGlyph())
         case .audio: AnyShape(WaveGlyph())
@@ -118,6 +121,7 @@ enum LibraryFilter: String, CaseIterable {
         switch self {
         case .all: "No notes here yet."
         case .notes: "No notes here."
+        case .pdfs: "No PDFs here."
         case .images: "No images here."
         case .videos: "No videos here."
         case .audio: "No audio here."
@@ -168,9 +172,10 @@ enum LibraryOrganize {
             return bucket(notes) { note in
                 switch LibraryKind.of(note.url) ?? .note {
                 case .note: (0, "Notes")
-                case .image: (1, "Images")
-                case .video: (2, "Videos")
-                case .audio: (3, "Audio")
+                case .pdf: (1, "PDFs")
+                case .image: (2, "Images")
+                case .video: (3, "Videos")
+                case .audio: (4, "Audio")
                 }
             }
         case .property(let key):

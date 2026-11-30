@@ -201,6 +201,7 @@ final class MediaGridView: NSView {
     func show(items: [FolderListing.Note], selection: Set<URL>, dimmed: Set<URL>, hovered: URL?) {
         let changed = items != self.items
         if changed {
+            before = snapshot()
             self.items = items
             keys = items.map { MediaPicture.key(for: $0.url, modified: $0.modified) }
             kinds = items.map { LibraryKind.of($0.url) ?? .image }
@@ -211,6 +212,8 @@ final class MediaGridView: NSView {
         self.hovered = hovered
         if changed {
             reset()
+            if let before { settle(from: before) }
+            before = nil
         } else if restyled {
             for (index, tile) in tiles { style(tile, at: index, animated: true) }
         }
@@ -252,6 +255,88 @@ final class MediaGridView: NSView {
         guard bounds.width != laidOutWidth else { return refresh() }
         laidOutWidth = bounds.width
         reset()
+    }
+
+    /// The tiles in sight before the items changed: where each stood and
+    /// what it showed, and every file there was.
+    private struct Before {
+        var all: Set<URL>
+        var seen: [URL: (frame: CGRect, picture: Any?, face: Any?)]
+    }
+
+    private var before: Before?
+
+    private func snapshot() -> Before? {
+        guard window != nil, !items.isEmpty, !tiles.isEmpty else { return nil }
+        let layout = gridLayout
+        var seen: [URL: (frame: CGRect, picture: Any?, face: Any?)] = [:]
+        for (index, tile) in tiles where index < items.count {
+            seen[items[index].url] = (layout.rect(index), tile.picture.contents, tile.face.contents)
+        }
+        return Before(all: Set(items.map(\.url)), seen: seen)
+    }
+
+    /// The notes' create and delete, for tiles: a new one grows out of a
+    /// point with a little spring, one taken away shrinks to its center as
+    /// it fades, and the rest glide to where they now stand. Only when the
+    /// folder is the same one: another folder's tiles are simply there.
+    private func settle(from before: Before) {
+        guard let layer else { return }
+        let now = Set(items.map(\.url))
+        guard !before.all.isDisjoint(with: now) else { return }
+        for (url, old) in before.seen where !now.contains(url) {
+            let ghost = CALayer()
+            ghost.frame = old.frame
+            ghost.masksToBounds = true
+            ghost.backgroundColor = look.ground
+            ghost.contents = old.picture ?? old.face
+            ghost.contentsGravity = .resizeAspectFill
+            ghost.zPosition = 2
+            ghost.opacity = 0
+            ghost.transform = CATransform3DMakeScale(0.05, 0.05, 1)
+            layer.addSublayer(ghost)
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { ghost.removeFromSuperlayer() }
+            let shrink = CABasicAnimation(keyPath: "transform.scale")
+            shrink.fromValue = 1
+            shrink.toValue = 0.05
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1
+            fade.toValue = 0
+            for animation in [shrink, fade] {
+                animation.duration = 0.18
+                animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.7, 1)
+                ghost.add(animation, forKey: animation.keyPath)
+            }
+            CATransaction.commit()
+        }
+        for (index, tile) in tiles {
+            let url = items[index].url
+            if let old = before.seen[url] {
+                let from = CGPoint(x: old.frame.midX, y: old.frame.midY)
+                guard abs(from.x - tile.position.x) > 0.5 || abs(from.y - tile.position.y) > 0.5 else { continue }
+                let glide = CASpringAnimation(keyPath: "position")
+                glide.fromValue = NSValue(point: from)
+                glide.toValue = NSValue(point: tile.position)
+                glide.damping = 22
+                glide.stiffness = 260
+                glide.duration = glide.settlingDuration
+                tile.add(glide, forKey: "glide")
+            } else if !before.all.contains(url) {
+                let grow = CASpringAnimation(keyPath: "transform.scale")
+                grow.fromValue = 0.05
+                grow.toValue = 1
+                grow.damping = 16
+                grow.stiffness = 300
+                grow.duration = grow.settlingDuration
+                tile.add(grow, forKey: "grow")
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0
+                fade.toValue = tile.opacity
+                fade.duration = 0.16
+                tile.add(fade, forKey: "appear")
+            }
+        }
     }
 
     /// Lays every tile out again: the items, the width or the look changed.
@@ -324,9 +409,9 @@ final class MediaGridView: NSView {
         let url = items[index].url
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        tile.ring.isHidden = !selection.contains(url)
         tile.opacity = dimmed.contains(url) ? 0.4 : 1
         CATransaction.commit()
+        tile.pick(selection.contains(url), animated: animated)
         let grown = hovered == url
         guard grown != tile.grown else { return }
         tile.grown = grown
@@ -346,7 +431,10 @@ final class MediaGridView: NSView {
 struct MediaTileLook {
     var scale: CGFloat = 2
     var ground = NSColor.gray.withAlphaComponent(0.08).cgColor
-    var ring = NSColor.systemBlue.cgColor
+    /// A picked tile's border: white, as Andrew chose, with a hairline
+    /// of shade at its edge so it shows on a pale picture and a pale page.
+    var ring = NSColor.white.cgColor
+    var ringEdge = NSColor.black.withAlphaComponent(0.28).cgColor
     private var appearance = NSAppearance.currentDrawing()
     private static var marks: [String: CGImage] = [:]
 
@@ -357,7 +445,6 @@ struct MediaTileLook {
         self.scale = scale
         appearance.performAsCurrentDrawingAppearance {
             ground = NSColor.labelColor.withAlphaComponent(0.08).cgColor
-            ring = NSColor.systemBlue.cgColor
         }
     }
 
@@ -444,14 +531,23 @@ final class MediaTileLayer: CALayer {
     let face = CALayer()
     let badge = CALayer()
     let ring = CALayer()
+    private(set) var picked = false
+    /// Hairlines outside and inside the white, so it reads on anything.
+    private let ringEdge = CALayer()
+    private let ringInner = CALayer()
 
     override init() {
         super.init()
         masksToBounds = true
         picture.contentsGravity = .resizeAspectFill
         picture.masksToBounds = true
-        ring.borderWidth = 2
-        ring.isHidden = true
+        ring.borderWidth = 0
+        ringEdge.borderWidth = 0.5
+        ringEdge.opacity = 0
+        ringInner.opacity = 0
+        ring.addSublayer(ringEdge)
+        ringInner.borderWidth = 0.5
+        ring.addSublayer(ringInner)
         for layer in [picture, face, badge, ring] { addSublayer(layer) }
     }
 
@@ -459,6 +555,25 @@ final class MediaTileLayer: CALayer {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not built from a nib") }
+
+    static let ringWidth: CGFloat = 3
+
+    /// The ring grows in from the tile's edge when it is picked, so the
+    /// picture seems to shrink a little, and draws back when let go.
+    func pick(_ on: Bool, animated: Bool) {
+        guard on != picked || !animated else { return }
+        picked = on
+        let box = CGRect(origin: .zero, size: bounds.size)
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        ring.borderWidth = on ? Self.ringWidth : 0
+        ringEdge.opacity = on ? 1 : 0
+        ringInner.opacity = on ? 1 : 0
+        ringInner.frame = on ? box.insetBy(dx: Self.ringWidth, dy: Self.ringWidth) : box
+        CATransaction.commit()
+    }
 
     @MainActor
     func show(
@@ -475,6 +590,10 @@ final class MediaTileLayer: CALayer {
             layer.contentsScale = look.scale
         }
         ring.borderColor = look.ring
+        ringEdge.frame = box
+        ringEdge.borderColor = look.ringEdge
+        ringInner.frame = picked ? box.insetBy(dx: Self.ringWidth, dy: Self.ringWidth) : box
+        ringInner.borderColor = look.ringEdge
         // A tiny picture is drawn soft; the tile's own, as it is.
         picture.magnificationFilter = sharp ? .linear : .trilinear
         picture.contents = image

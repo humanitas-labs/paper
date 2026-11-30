@@ -54,7 +54,8 @@ enum NoteMiniature {
         // characters, not the whole of a long note.
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: characterLimit * 4) else { return nil }
+        // An empty file reads as no data at all: its page is a blank one.
+        let data = (try? handle.read(upToCount: characterLimit * 4)) ?? Data()
         let text = String(decoding: data, as: UTF8.self)
         let image = thumbnail(render(String(text.prefix(characterLimit)), documentURL: url, dark: dark, background: background))
         store(image, for: key)

@@ -22,6 +22,33 @@ struct LibraryMediaProbeTests {
         return list.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
     }
 
+    /// Each PDF named in `pdf.txt` as its page card, beside a note card.
+    @Test(arguments: [false, true]) func pdfCards(dark: Bool) async throws {
+        guard let dir = RenderProbeTests.probeDirectory else { return }
+        let list = (try? String(contentsOf: dir.appendingPathComponent("pdf.txt"), encoding: .utf8)) ?? ""
+        let files = list.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
+        guard !files.isEmpty else { return }
+        var cards: [(FolderListing.Note, MediaPicture.Entry?)] = []
+        for url in files {
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let entry = await MediaPicture.entry(for: MediaPicture.key(for: url, modified: modified))
+            cards.append((FolderListing.Note(url: url, title: url.lastPathComponent, modified: modified), entry))
+        }
+        let sheet = HStack(alignment: .top, spacing: 18) {
+            NoteCard(note: FolderListing.Note(url: URL(fileURLWithPath: "/tmp/note.md"), title: "A note", modified: Date()))
+                .modifier(NoteShadow()).frame(width: 210)
+            ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                NoteCard(note: card.0, selected: false, miniature: card.1?.image.map { Image(nsImage: $0) })
+                    .overlay(alignment: .bottomLeading) { PDFBadge(pages: card.1?.duration).padding(8) }
+                    .modifier(NoteShadow()).frame(width: 210)
+            }
+        }
+        .padding(30)
+        .background(LibraryPalette.background)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        try Self.write(sheet, "pdf-cards-\(dark ? "dark" : "light").png", to: dir)
+    }
+
     /// Each file as a card, filled and fitted, beside a note card, so the
     /// two treatments can be compared on the same pictures.
     @Test(arguments: [false, true]) func mediaCards(dark: Bool) async throws {

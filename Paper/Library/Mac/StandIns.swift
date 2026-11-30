@@ -3,10 +3,30 @@
 import AppKit
 import SwiftUI
 
-/// A picked card's ring: the system's blue, 2 pt, on the card's edge.
+/// A picked card's ring: white, 3 pt, inside the card's edge, with a
+/// hairline of shade either side so it reads on a white card too. It
+/// grows in from the edge, so the card seems to shrink a little.
 enum LibrarySelectionRing {
-    static let color = Color(nsColor: .systemBlue)
-    static let width: CGFloat = 2
+    static let color = Color.white
+    static let edge = Color.black.opacity(0.28)
+    static let width: CGFloat = 3
+    static let growth = Animation.easeOut(duration: 0.18)
+    /// Where a card may be dropped: still the system's blue.
+    static let drop = Color(nsColor: .systemBlue)
+
+    @MainActor
+    static func ring<S: InsettableShape>(_ shape: S, on: Bool) -> some View {
+        let grown = on ? width : 0
+        return ZStack {
+            shape.strokeBorder(color, lineWidth: grown)
+            Group {
+                shape.strokeBorder(edge, lineWidth: 0.5)
+                shape.inset(by: grown).strokeBorder(edge, lineWidth: 0.5)
+            }
+            .opacity(on ? 1 : 0)
+        }
+        .allowsHitTesting(false)
+    }
 }
 
 enum LibraryPalette {
@@ -120,14 +140,17 @@ struct FolderCard: View {
                         .padding(.bottom, 22 * scale)
                 }
             }
-            // Picked: a ring in the system's blue, which reads at once on
-            // the pale page and the dark one.
+            // Picked: the white ring, growing along the folder's outline
+            // over a line of shade that keeps it legible.
             .overlay {
-                if selected {
-                    FolderSilhouette().stroke(LibrarySelectionRing.color, style: StrokeStyle(lineWidth: LibrarySelectionRing.width, lineJoin: .round))
+                let grown = selected ? LibrarySelectionRing.width : 0
+                ZStack {
+                    FolderSilhouette().stroke(LibrarySelectionRing.edge, style: StrokeStyle(lineWidth: selected ? grown + 1 : 0, lineJoin: .round))
+                    FolderSilhouette().stroke(LibrarySelectionRing.color, style: StrokeStyle(lineWidth: grown, lineJoin: .round))
                 }
+                .allowsHitTesting(false)
             }
-            .animation(.easeOut(duration: 0.15), value: selected)
+            .animation(LibrarySelectionRing.growth, value: selected)
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -368,27 +391,16 @@ struct NoteCard: View {
             .fill(LibraryPalette.card)
             .aspectRatio(Self.aspect, contentMode: .fit)
             .overlay {
-                if let miniature {
-                    miniature.resizable().scaledToFill()
-                } else {
-                    Text(note.title)
-                        .font(Font(Appearance.headingFont(size: 11)))
-                        .foregroundStyle(.primary)
-                        .lineLimit(3)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(10)
-                }
+                // Blank until the page is drawn, and blank for an empty
+                // note: its file name is not what the note says.
+                if let miniature { miniature.resizable().scaledToFill() }
             }
             .clipShape(NoteCard.shape)
             .overlay {
                 if colorScheme == .dark { NoteCard.shape.strokeBorder(LibraryPalette.border, lineWidth: 1) }
             }
-            .overlay {
-                if selected {
-                    NoteCard.shape.strokeBorder(LibrarySelectionRing.color, lineWidth: LibrarySelectionRing.width)
-                }
-            }
-            .animation(.easeOut(duration: 0.15), value: selected)
+            .overlay { LibrarySelectionRing.ring(NoteCard.shape, on: selected) }
+            .animation(LibrarySelectionRing.growth, value: selected)
             .contentShape(NoteCard.shape)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(note.title)

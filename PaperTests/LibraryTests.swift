@@ -153,6 +153,13 @@ struct LibraryTests {
 
     /// The open animation carries the page's text over a changing ground,
     /// so a clear background must come out clear.
+    @Test func anEmptyNoteHasABlankMiniature() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("empty-\(UUID().uuidString).md")
+        try Data().write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(NoteMiniature.image(for: url, modified: Date(), dark: false, background: .white) != nil)
+    }
+
     @Test func miniatureOnAClearGroundIsTextAlone() throws {
         let image = NoteMiniature.render("# A heading\n\nSome text.\n", documentURL: nil, dark: false, background: .clear)
         let rep = try #require(image.representations.first as? NSBitmapImageRep)
@@ -414,7 +421,10 @@ struct LibraryTests {
         #expect(kind("a.mov") == .video)
         #expect(kind("a.mp3") == .audio)
         #expect(kind("a.wav") == .audio)
-        #expect(kind("a.pdf") == nil)
+        #expect(kind("a.pdf") == .pdf)
+        #expect(kind("a.zip") == nil)
+        #expect(!LibraryKind.isMedia(URL(fileURLWithPath: "/tmp/a.pdf")))
+        #expect(LibraryKind.isOutside(URL(fileURLWithPath: "/tmp/a.pdf")))
         #expect(kind("Makefile") == nil)
     }
 
@@ -451,10 +461,31 @@ struct LibraryTests {
         #expect(withHidden.hidden.contains { $0.lastPathComponent == ".secret.png" })
     }
 
+    /// A PDF is listed among the notes, and its pages are counted.
+    @Test func aFolderListsItsPDFs() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pdfs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("paper.pdf")
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let context = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+        for _ in 0..<3 {
+            context.beginPDFPage(nil)
+            context.endPDFPage()
+        }
+        context.closePDF()
+        let all = FolderListing.loadIncludingHidden(folder)
+        let listed = FolderListing.addingMedia(to: all.listing, hidden: all.hidden, in: folder, includingHidden: false)
+        #expect(listed.listing.notes.map(\.url.lastPathComponent) == ["paper.pdf"])
+        #expect(MediaPicture.pages(of: url) == "3 pages")
+        #expect(MediaPicture.pages(of: folder.appendingPathComponent("none.pdf")) == nil)
+    }
+
     @Test func theFilterKeepsOneKind() {
-        let urls = ["a.md", "b.png", "c.mp4", "d.mp3"].map { URL(fileURLWithPath: "/tmp/\($0)") }
+        let urls = ["a.md", "b.png", "c.mp4", "d.mp3", "e.pdf"].map { URL(fileURLWithPath: "/tmp/\($0)") }
         func kept(_ filter: LibraryFilter) -> [String] { urls.filter(filter.admits).map(\.lastPathComponent) }
-        #expect(kept(.all) == ["a.md", "b.png", "c.mp4", "d.mp3"])
+        #expect(kept(.all) == ["a.md", "b.png", "c.mp4", "d.mp3", "e.pdf"])
+        #expect(kept(.pdfs) == ["e.pdf"])
         #expect(kept(.notes) == ["a.md"])
         #expect(kept(.images) == ["b.png"])
         #expect(kept(.videos) == ["c.mp4"])
@@ -561,5 +592,20 @@ struct LibraryTests {
         #expect(LibraryOrganize.run(from: urls[4], to: urls[1], in: urls) == Set(urls[1...4]))
         #expect(LibraryOrganize.run(from: urls[2], to: urls[2], in: urls) == [urls[2]])
         #expect(LibraryOrganize.run(from: URL(fileURLWithPath: "/tmp/gone.png"), to: urls[2], in: urls) == nil)
+    }
+
+    /// The line agent apps show counts each kind for what it is.
+    @Test
+    func theContextLineCountsEachKind() {
+        func urls(_ names: String...) -> [URL] { names.map { URL(fileURLWithPath: "/tmp/\($0)") } }
+        typealias Tree = LibraryContextTree
+        #expect(Tree.summary(Tree.counts(urls("a.jpg")), folders: 0) == "1 image")
+        #expect(Tree.summary(Tree.counts(urls("a.md", "b.md", "c.png", "d.mp4", "e.mp3")), folders: 2) == "2 notes, 1 image, 1 video, 1 audio file, 2 folders")
+        #expect(Tree.summary(Tree.counts([]), folders: 1) == "1 folder")
+        #expect(Tree.summary(Tree.counts([]), folders: 0) == "empty")
+        #expect(Tree.summary(Tree.counts(urls("a.md", "b.pdf", "c.pdf")), folders: 0) == "1 note, 2 PDFs")
+        #expect(Tree.picked(Tree.counts(urls("a.jpg", "b.png")), folders: 0) == "2 images selected")
+        #expect(Tree.picked(Tree.counts([]), folders: 3) == "3 folders selected")
+        #expect(Tree.picked(Tree.counts(urls("a.md", "b.png", "c.mp4")), folders: 1) == "4 items selected")
     }
 }

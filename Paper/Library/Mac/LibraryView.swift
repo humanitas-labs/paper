@@ -12,6 +12,7 @@ struct LibraryView: View {
     @State private var listing = FolderListing()
     @State private var loaded = false
     @State private var watcher: FolderWatcher?
+    @State private var lastOutsideClick: (url: URL, at: Date)?
     /// The menu a right click opened, while it is up.
     @State private var menu: LibraryMenuRequest?
     /// Where the cards are, for clicks and the rubber band to find them.
@@ -198,11 +199,9 @@ struct LibraryView: View {
             }
         }
         .animation(LibraryMotion.selectionSpring, value: selection.isEmpty)
-        .alert("Rename", isPresented: $renaming) {
-            TextField("Name", text: $renameText)
-            Button("Rename", action: renameSelection)
-            Button("Cancel", role: .cancel) {}
-        }
+        .overlay(LibraryRenameLayer(
+            isOn: $renaming, text: $renameText, commit: renameSelection
+        ))
         .overlay(carriedLayer)
         .overlay(LibraryMenuLayer(request: $menu))
         .onReceive(navigation.secondaryClicks) { secondaryClick(at: $0) }
@@ -389,7 +388,11 @@ struct LibraryView: View {
         LibraryCardTile(note: item, selected: selection.contains(item.url))
             .modifier(NoteShadow())
             .opacity(hiddenItems.contains(item.url) ? Self.hiddenOpacity : 1)
-            .modifier(CardClick(hover: { hover(item.url, $0) }) { click(item.url) { openNote(item.url) } })
+            .modifier(CardClick(hover: { hover(item.url, $0) }) {
+                // A PDF opens in another app, so it is picked first and
+                // opened by a second click, as a tile is; a note opens.
+                if LibraryKind.of(item.url) == .pdf { clickOutside(item.url) } else { click(item.url) { openNote(item.url) } }
+            })
             .modifier(CardFrame(url: item.url, frames: cards))
             .modifier(Lift(id: item.url, space: liftSpace, active: inFlight.contains(item.url)))
             .transition(inFlight.contains(item.url) ? .identity : Self.cardTransition)
@@ -584,7 +587,7 @@ struct LibraryView: View {
     private var sort: LibrarySort { LibrarySort(storage: sortStorage) }
     private var filter: LibraryFilter { LibraryFilter(storage: filterStorage) }
     /// Whether the folder has pictures or videos, for Group by Kind.
-    private var hasMedia: Bool { listing.notes.contains { LibraryKind.isMedia($0.url) } }
+    private var hasMedia: Bool { listing.notes.contains { LibraryKind.isOutside($0.url) } }
 
     /// The notes as the page draws them: the pinned ones in a group of
     /// their own, then the rest in their groups, all in the sort chosen.
@@ -691,6 +694,19 @@ struct LibraryView: View {
         return ((arranged.pinned.map { [$0] } ?? []) + arranged.groups).flatMap { group in
             let urls = group.notes.map(\.url)
             return urls.filter { !LibraryKind.isMedia($0) } + urls.filter(LibraryKind.isMedia)
+        }
+    }
+
+    /// A click on a PDF's card: picked as a tile is, and opened by a
+    /// second click on the same card within a double click's time.
+    private func clickOutside(_ url: URL) {
+        let now = Date()
+        if let last = lastOutsideClick, last.url == url, now.timeIntervalSince(last.at) < NSEvent.doubleClickInterval {
+            lastOutsideClick = nil
+            openNote(url)
+        } else {
+            lastOutsideClick = (url, now)
+            pickMedia(url)
         }
     }
 
@@ -833,7 +849,7 @@ struct LibraryView: View {
         renameTarget = url
         let isFolder = listing.folders.contains { $0.url == url }
         renameText = isFolder ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
-        renaming = true
+        withAnimation(LibraryMenuLayer.wash) { renaming = true }
     }
 
     private func renameSelection() {
@@ -864,7 +880,8 @@ struct LibraryView: View {
             // picked keeps the rest with it.
             if !selection.contains(url) { selection = [url] }
             let isFolder = listing.folders.contains { $0.url == url }
-            showMenu(at: point, items: items(for: url, isFolder: isFolder))
+            let several = selection.count > 1 && selection.contains(url)
+            showMenu(at: point, items: several ? selectionItems : items(for: url, isFolder: isFolder))
         } else {
             showMenu(at: point, items: emptySpaceItems)
         }
@@ -936,13 +953,13 @@ struct LibraryView: View {
     }
 
     private func items(for url: URL, isFolder: Bool) -> [LibraryMenuItem] {
-        let media = !isFolder && LibraryKind.isMedia(url)
+        let media = !isFolder && LibraryKind.isOutside(url)
         var second: [LibraryMenuItem] = []
         if isFolder {
             second = [LibraryMenuItem(title: "Open in New Tab", glyph: OpenGlyph()) { navigation.openTab(url) }]
         } else if media {
             // The click opens the file's own app; Quick Look is here.
-            second = [LibraryMenuItem(title: "Quick Look", glyph: OpenGlyph()) { preview(url) }]
+            second = [LibraryMenuItem(title: "Quick Look", glyph: EyeGlyph()) { preview(url) }]
         } else {
             second = [pinItem(for: url)]
         }
@@ -963,6 +980,29 @@ struct LibraryView: View {
                 // Recoverable; the folder watcher takes the card away.
                 trash([url])
             },
+        ]
+    }
+
+    /// The menu on one of several picked cards: what can be done to all
+    /// of them. Rename and Quick Look are for one card and are left out.
+    private var selectionItems: [LibraryMenuItem] {
+        let shown = visibleFolders.map(\.url) + orderedNotes.map(\.url)
+        let picked = shown.filter { selection.contains($0) }
+        let folders = Set(listing.folders.map(\.url))
+        return [
+            LibraryMenuItem(title: "Open", glyph: OpenGlyph()) {
+                for url in picked { folders.contains(url) ? navigation.openTab(url) : openNote(url) }
+            },
+            LibraryMenuItem(title: "New Folder with Selection", glyph: FolderGlyph(), hint: "⌘G", badged: true) { groupSelection() },
+            LibraryMenuItem(title: "Move to…", glyph: FolderGlyph()) { moveSelection() },
+            LibraryMenuItem(title: "Reveal in Finder", glyph: RevealGlyph()) {
+                NSWorkspace.shared.activateFileViewerSelecting(picked)
+            },
+            LibraryMenuItem(title: "Copy Paths", glyph: CopyGlyph()) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(picked.map(\.path).joined(separator: "\n"), forType: .string)
+            },
+            LibraryMenuItem(title: "Move \(picked.count) Items to Trash", glyph: TrashGlyph()) { trashSelection() },
         ]
     }
 
@@ -990,10 +1030,30 @@ struct LibraryView: View {
     }
 
     /// `Untitled Folder`, numbered when taken, as Finder names one.
+    /// ⌘G: a new folder here holding everything picked, as Finder's New
+    /// Folder with Selection, then its name asked for.
+    private func groupSelection() {
+        guard !selection.isEmpty else { return }
+        let made = LibraryNames.unused("Untitled Folder", extension: "", in: folder)
+        guard (try? FileManager.default.createDirectory(at: made, withIntermediateDirectories: false)) != nil else { return }
+        let moving = LibraryDrag.movable(Array(selection), into: made)
+        deselect()
+        // Off the main thread, as any move is.
+        Task {
+            await Task.detached { for url in moving { try? NoteFile.move(url, into: made) } }.value
+            await reload()
+            beginRename(listing.folders.first { $0.url.standardizedFileURL == made.standardizedFileURL }?.url ?? made)
+        }
+    }
+
     private func newFolder() {
         let url = LibraryNames.unused("Untitled Folder", extension: "", in: folder)
         guard (try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)) != nil else { return }
-        Task { await reload() }
+        // Its name is asked for at once; Esc leaves it `Untitled Folder`.
+        Task {
+            await reload()
+            beginRename(listing.folders.first { $0.url.standardizedFileURL == url.standardizedFileURL }?.url ?? url)
+        }
     }
 
     /// Hidden items show faintly, as a hint that they are usually away.
@@ -1065,6 +1125,8 @@ struct LibraryView: View {
                 .keyboardShortcut("c", modifiers: .command)
             Button("Paste") { if idle { pasteFiles() } }
                 .keyboardShortcut("v", modifiers: .command)
+            Button("New Folder with Selection") { if idle { groupSelection() } }
+                .keyboardShortcut("g", modifiers: .command)
         }
         .opacity(0)
         .allowsHitTesting(false)
@@ -1092,7 +1154,7 @@ struct LibraryView: View {
     /// its own app, Preview or QuickTime unless another is set for it, as
     /// a double click in Finder does. Space is Quick Look, as there.
     private func openNote(_ url: URL) {
-        guard LibraryKind.isMedia(url) else {
+        guard LibraryKind.isOutside(url) else {
             LibraryOpening.open([url])
             return
         }
@@ -1102,7 +1164,7 @@ struct LibraryView: View {
     /// Shows a picture, a video or a sound in Quick Look, with the
     /// folder's others a step away.
     private func preview(_ url: URL) {
-        let media = orderedNotes.map(\.url).filter(LibraryKind.isMedia)
+        let media = orderedNotes.map(\.url).filter(LibraryKind.isOutside)
         let cards = cards, navigation = navigation
         LibraryPreview.shared.show(url, among: media) { item in
             // Only a tile in sight below the toolbar: the panel fades for
@@ -1146,8 +1208,8 @@ struct LibraryView: View {
             return
         }
         let shown = orderedNotes.map(\.url)
-        guard let url = shown.first(where: { selection.contains($0) && LibraryKind.isMedia($0) })
-            ?? (hovered.map(\.url).flatMap { LibraryKind.isMedia($0) ? $0 : nil })
+        guard let url = shown.first(where: { selection.contains($0) && LibraryKind.isOutside($0) })
+            ?? (hovered.map(\.url).flatMap { LibraryKind.isOutside($0) ? $0 : nil })
         else { return }
         preview(url)
     }
@@ -1225,6 +1287,7 @@ private struct LibraryCardTile: View {
         case .image: LibraryMediaTile(item: note, kind: .image, selected: selected)
         case .video: LibraryMediaTile(item: note, kind: .video, selected: selected)
         case .audio: LibraryMediaTile(item: note, kind: .audio, selected: selected)
+        case .pdf: LibraryPDFTile(item: note, selected: selected)
         default: LibraryNoteTile(note: note, selected: selected)
         }
     }
